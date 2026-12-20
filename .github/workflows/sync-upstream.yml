@@ -1,0 +1,39 @@
+name: Sync upstream
+
+# Keep this fork's main branch aligned with wealthfolio/wealthfolio.
+# Actions is the only writer to main: local clones should pull origin/main
+# and not push to it.
+#
+# GITHUB_TOKEN syncs ordinary commits, but GitHub rejects changes under
+# .github/workflows without the workflows permission. Add an
+# UPSTREAM_SYNC_TOKEN repository secret (classic PAT: repo + workflow;
+# fine-grained: Contents and Workflows read/write) to sync those changes too.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event.repository.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Sync main from upstream
+        env:
+          # Falls back to GITHUB_TOKEN until UPSTREAM_SYNC_TOKEN is configured.
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+          UPSTREAM_REPOSITORY: wealthfolio/wealthfolio
+          SYNC_BRANCH: main
+        run: |
+          gh repo sync "$GITHUB_REPOSITORY" \
+            --source "$UPSTREAM_REPOSITORY" \
+            --branch "$SYNC_BRANCH"
