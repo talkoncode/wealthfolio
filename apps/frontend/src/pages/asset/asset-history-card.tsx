@@ -218,7 +218,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
                     isHidden={isBalanceHidden}
                   />
                 </p>
-                <p className={`text-sm ${ganAmount > 0 ? "text-gain" : "text-loss"}`}>
+                <p className={`text-sm ${ganAmount < 0 ? "text-loss" : "text-gain"}`}>
                   <AmountDisplay value={ganAmount} currency={currency} isHidden={isBalanceHidden} />{" "}
                   (
                   {percentage == null ? (
@@ -295,6 +295,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
         <CardContent className="relative flex-1 p-0">
           <HistoryChart
             data={chartData}
+            isLoss={ganAmount < 0}
             activityMarkers={activityMarkers}
             averageCost={showActivityMarkers && !isBalanceHidden ? averageCost : undefined}
             onActivityMarkerClick={(marker) => {
@@ -428,13 +429,20 @@ function buildChartActivityData(
       tradeInstants.has(instant(localQuote.timestamp)) &&
       activityDateKey({ date: localQuote.timestamp }, timezone) !== localDay;
     if (localQuote && !isOtherDaysTrade) return localDay;
-    // The quote of its UTC day, which an edit or a later trade replaced.
-    return isManual(utcQuote) || isOtherDaysTrade ? utcDay : localDay;
+    // Its UTC day's quote: the one an edit or a later trade replaced, or the nearest price
+    // when its own day has none (a weekend).
+    return utcDay;
+  };
+
+  // Other activities: their own day, or their UTC day when theirs has no price (a weekend).
+  const activityDay = (activity: ActivityDetails) => {
+    const localDay = activityDateKey(activity, timezone);
+    return quoteByDay.has(localDay) ? localDay : activityDateKey(activity, "UTC");
   };
 
   const activitiesByDate = new Map<string, HistoryChartActivity[]>();
   for (const activity of activities) {
-    const key = isTrade(activity) ? tradeDay(activity) : activityDateKey(activity, timezone);
+    const key = isTrade(activity) ? tradeDay(activity) : activityDay(activity);
     const chartActivity = {
       id: activity.id,
       variant: activityMarkerVariant(activity.activityType),
