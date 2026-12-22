@@ -9,8 +9,9 @@ import HistoryChart, {
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useSyncMarketDataMutation } from "@/hooks/use-sync-market-data";
 import { QueryKeys } from "@/lib/query-keys";
+import { DataSource } from "@/lib/constants";
 import { useSettingsContext } from "@/lib/settings-provider";
-import { ActivityDetails, DateRange, Quote, TimePeriod } from "@/lib/types";
+import { ActivityDetails, ActivityType, DateRange, Quote, TimePeriod } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ActivityDateSheet } from "@/pages/activity/components/activity-date-sheet";
 import { useQuery } from "@tanstack/react-query";
@@ -84,6 +85,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
     false,
   );
   const [selectedActivityDate, setSelectedActivityDate] = useState<string | null>(null);
+  const [selectedActivityIds, setSelectedActivityIds] = useState<string[]>([]);
   const [isActivitySheetOpen, setIsActivitySheetOpen] = useState(false);
 
   const handleRefreshQuotes = useCallback(() => {
@@ -110,6 +112,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
         timestamp: quote.timestamp,
         totalValue: quote.close,
         currency: quote.currency || currency,
+        dataSource: quote.dataSource,
       }));
     }
 
@@ -124,6 +127,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
         timestamp: quote.timestamp,
         totalValue: quote.close,
         currency: quote.currency || currency,
+        dataSource: quote.dataSource,
       }));
   }, [dateRange, quoteHistory, currency, selectedIntervalCode]);
 
@@ -146,11 +150,9 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
     [filteredData, showActivityMarkers, markerActivities, appTimezone],
   );
   const selectedDateActivities = useMemo(() => {
-    if (!selectedActivityDate) return [];
-    return markerActivities.filter(
-      (activity) => activityDateKey(activity, appTimezone) === selectedActivityDate,
-    );
-  }, [selectedActivityDate, markerActivities, appTimezone]);
+    const ids = new Set(selectedActivityIds);
+    return markerActivities.filter((activity) => ids.has(activity.id));
+  }, [selectedActivityIds, markerActivities]);
 
   const { ganAmount, percentage, calculatedAt } = useMemo(() => {
     const lastFilteredDate = filteredData.at(-1)?.timestamp;
@@ -296,7 +298,12 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
             activityMarkers={activityMarkers}
             averageCost={showActivityMarkers && !isBalanceHidden ? averageCost : undefined}
             onActivityMarkerClick={(marker) => {
-              setSelectedActivityDate(dateKey(marker.point));
+              // The chart keeps one marker per point, so open every activity on it.
+              const activities = marker.point.activities ?? [];
+              setSelectedActivityIds(activities.map(({ id }) => id));
+              setSelectedActivityDate(
+                activities[0] ? activityDateKey(activities[0], appTimezone) : null,
+              );
               setIsActivitySheetOpen(true);
             }}
           />
@@ -321,6 +328,7 @@ const AssetHistoryCard: React.FC<AssetHistoryProps> = ({
 
 interface FilteredData {
   timestamp: string;
+  dataSource?: string;
   totalValue: number;
   currency: string;
 }
@@ -395,9 +403,38 @@ function buildChartActivityData(
     return { chartData: data, activityMarkers: [] };
   }
 
+  // A buy or sell of a manually priced asset creates a MANUAL quote at the trade's own
+  // instant. It is the only quote of its UTC day, so a later trade that day replaces it.
+  const isTrade = (activity: ActivityDetails) =>
+    activity.activityType === ActivityType.BUY || activity.activityType === ActivityType.SELL;
+  const instant = (date: string | Date) => new Date(date).getTime();
+  const tradeInstants = new Set(activities.filter(isTrade).map(({ date }) => instant(date)));
+  const quoteByDay = new Map(data.map((point) => [dateKey(point), point]));
+  const isManual = (point: FilteredData | undefined): point is FilteredData =>
+    point?.dataSource === DataSource.MANUAL;
+
+  const tradeDay = (activity: ActivityDetails) => {
+    const localDay = activityDateKey(activity, timezone);
+    const utcDay = activityDateKey(activity, "UTC");
+    const utcQuote = quoteByDay.get(utcDay);
+    // The quote this trade created.
+    if (isManual(utcQuote) && instant(utcQuote.timestamp) === instant(activity.date)) {
+      return utcDay;
+    }
+    // Its own day's quote, unless a trade of another day created it.
+    const localQuote = quoteByDay.get(localDay);
+    const isOtherDaysTrade =
+      isManual(localQuote) &&
+      tradeInstants.has(instant(localQuote.timestamp)) &&
+      activityDateKey({ date: localQuote.timestamp }, timezone) !== localDay;
+    if (localQuote && !isOtherDaysTrade) return localDay;
+    // The quote of its UTC day, which an edit or a later trade replaced.
+    return isManual(utcQuote) || isOtherDaysTrade ? utcDay : localDay;
+  };
+
   const activitiesByDate = new Map<string, HistoryChartActivity[]>();
   for (const activity of activities) {
-    const key = activityDateKey(activity, timezone);
+    const key = isTrade(activity) ? tradeDay(activity) : activityDateKey(activity, timezone);
     const chartActivity = {
       id: activity.id,
       variant: activityMarkerVariant(activity.activityType),

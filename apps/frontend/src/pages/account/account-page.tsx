@@ -1,6 +1,9 @@
 import { isValuationComplete } from "@/lib/valuation";
 import { parseLocalDate } from "@/lib/utils";
-import { SpendingTransactionsTab } from "@/features/spending/components/spending-transactions-tab";
+import {
+  SpendingTransactionsTab,
+  type SpendingTransactionsTabHandle,
+} from "@/features/spending/components/spending-transactions-tab";
 import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
 import {
   getActivityTypesForAccount,
@@ -33,7 +36,7 @@ import {
   buttonVariants,
   type HistoryChartMarkerTone,
 } from "@wealthfolio/ui";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AccountTypeIconTile } from "@/components/account-type-icon";
@@ -125,6 +128,7 @@ import {
   toDateKey,
 } from "./cash-audit";
 import AccountSnapshotHistory from "./account-snapshot-history";
+import { CreditCardOverview } from "./credit-card-overview";
 
 interface HistoryChartData {
   date: string;
@@ -382,6 +386,7 @@ const AccountPage = () => {
   const isActivityListPending =
     canBeInSpending && (spendingSettings.isLoading || (isInSpending && otherActivities.isLoading));
   const usesSpendingList = isInSpending && otherActivities.data === 0;
+  const spendingListRef = useRef<SpendingTransactionsTabHandle>(null);
   const usesActivityTable = !usesSpendingList && !isActivityListPending;
   const accountActivityAccountIds = useMemo(
     () => (isAccountActivitiesTabActive && account && usesActivityTable ? [id] : EMPTY_ACCOUNT_IDS),
@@ -755,6 +760,7 @@ const AccountPage = () => {
   ) : usesSpendingList ? (
     <SpendingTransactionsTab
       key={id}
+      ref={spendingListRef}
       accountId={id}
       action={exploreInList ? exploreLink : undefined}
     />
@@ -917,12 +923,17 @@ const AccountPage = () => {
                         ? t("account:action_group_activity")
                         : t("account:action_group_transactions"),
                       items: [
-                        ...(!isLiabilityAccount
+                        ...(usesSpendingList || !isLiabilityAccount
                           ? [
                               {
                                 icon: Icons.Plus,
                                 label: t("account:action_record_transaction"),
-                                onClick: () => navigate(`/activities/manage?account=${id}`),
+                                // The Spending list has its own form, set to this account.
+                                // The list is not there while another tab is open.
+                                onClick: () =>
+                                  spendingListRef.current
+                                    ? spendingListRef.current.openAddForm()
+                                    : navigate(`/activities/manage?account=${id}`),
                               },
                             ]
                           : []),
@@ -1279,7 +1290,18 @@ const AccountPage = () => {
             )}
           </>
         ) : accountDetailTabs.length > 0 ? (
-          accountDetailsContent
+          <>
+            {account && isLiabilityAccount && (
+              <CreditCardOverview
+                key={id}
+                account={account}
+                dateRange={dateRange}
+                interval={selectedIntervalCode}
+                onIntervalSelect={handleIntervalSelect}
+              />
+            )}
+            {accountDetailsContent}
+          </>
         ) : (
           <AccountHoldings
             accountId={id}
