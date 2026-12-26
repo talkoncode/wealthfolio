@@ -3073,6 +3073,8 @@ export interface RetirementOverview {
   suggestedGoalAgeIfUnchanged: number | null;
   coastAmountToday: number;
   coastReached: boolean;
+  /** Today's portfolio already covers retiring now. */
+  fiReached: boolean;
   progress: number;
   taxBucketBalances: TaxBucketBalances;
   budgetBreakdown: BudgetBreakdown;
@@ -3114,6 +3116,7 @@ export interface BudgetBreakdown {
 }
 
 export interface BudgetStreamItem {
+  streamId: string;
   label: string;
   monthlyAmount: number;
   percentageOfBudget: number;
